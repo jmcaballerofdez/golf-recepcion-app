@@ -1330,7 +1330,7 @@ export default function App() {
       <EstiloGlobal />
       <aside
         className={cx(
-          "fixed md:sticky top-0 left-0 h-screen w-72 flex-shrink-0 z-40 flex flex-col transition-transform duration-200",
+          "fixed md:sticky top-0 left-0 h-[100dvh] md:h-screen w-72 flex-shrink-0 z-40 flex flex-col transition-transform duration-200",
           menuAbierto ? "translate-x-0" : "-translate-x-full md:translate-x-0"
         )}
         style={{ background: PAPEL_TARJETA, borderRight: `1px solid ${PAPEL_LINEA}` }}
@@ -1370,7 +1370,7 @@ export default function App() {
           ))}
         </nav>
         <div className="px-4 pb-4">
-          <AppSwitcher actual="recepcion" />
+          {userRole === "superadmin" && <AppSwitcher actual="recepcion" />}
         </div>
         <div className="px-4 pb-2 flex items-center justify-between">
           <span className="text-[11px] truncate" style={{ color: TINTA_TENUE }}>{usuario.email}</span>
@@ -1407,6 +1407,7 @@ export default function App() {
         <header className="md:hidden flex items-center justify-between px-4 py-3" style={{ background: PAPEL_TARJETA, borderBottom: `1px solid ${PAPEL_LINEA}` }}>
           <button onClick={() => setMenuAbierto(true)} className="p-1" style={{ color: TINTA }}><Menu size={22} /></button>
           <p className="font-medium italic" style={{ color: TINTA, fontFamily: SERIF }}>Golf B · {TITULOS[vista]}</p>
+          <button onClick={() => setMiCuentaAbierta(true)} className="flex items-center gap-1 text-xs font-medium p-1" style={{ color: TINTA_SUAVE }} title="Mi cuenta / cambiar contraseña"><Lock size={16} /> Mi cuenta</button>
         </header>
         <div className="p-6 md:p-10 max-w-6xl mx-auto">
           {vista === "dashboard" && <Dashboard irA={setVista} verTotales={puedeGestionEquipo} />}

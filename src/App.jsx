@@ -273,6 +273,25 @@ const inputStyle = { borderColor: PAPEL_LINEA, color: TINTA, background: PAPEL_T
 
 function coleccionClub(nombre) { return collection(db, "clubes", CLUB_ID, nombre); }
 function docClub(nombre, id) { return doc(db, "clubes", CLUB_ID, nombre, id); }
+// Lee solo los documentos de UNA persona (campo == valor). Las reglas de seguridad
+// solo dejan leer a cada empleado lo suyo, asi que la consulta tiene que venir ya filtrada.
+// Si "todos" es true (superadmin / responsable) lee la coleccion entera.
+function useColeccionPersona(nombre, ordenarPor, campo, valor, todos) {
+  const [datos, setDatos] = useState([]);
+  const [cargando, setCargando] = useState(true);
+  useEffect(() => {
+    if (!todos && !valor) { setDatos([]); setCargando(false); return; }
+    const q = todos ? query(coleccionClub(nombre), orderBy(ordenarPor, "desc")) : query(coleccionClub(nombre), where(campo, "==", valor));
+    const ms = (v) => (v?.toMillis ? v.toMillis() : v ? new Date(v).getTime() : 0);
+    const unsub = onSnapshot(q, (snap) => {
+      const l = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+      if (!todos) l.sort((a, b) => ms(b[ordenarPor]) - ms(a[ordenarPor]));
+      setDatos(l); setCargando(false);
+    }, (err) => { console.error(`Error leyendo ${nombre}:`, err); setCargando(false); });
+    return () => unsub();
+  }, [nombre, ordenarPor, campo, valor, todos]);
+  return { datos, cargando };
+}
 function useColeccion(nombre, ordenarPor = "creadoEn", dir = "desc") {
   const [datos, setDatos] = useState([]);
   const [cargando, setCargando] = useState(true);
@@ -2145,9 +2164,9 @@ function textoAus(a) {
 }
 
 function Ausencias({ nombreOperario, gestor }) {
-  const { datos: todas } = useColeccion("recep_ausencias", "creadoEn", "desc");
+  const { datos: todas } = useColeccionPersona("recep_ausencias", "creadoEn", "empleado", nombreOperario, !!gestor);
   const { datos: equipoTodos } = useColeccion("recep_equipo", "nombre", "asc");
-  const { datos: fichajes } = useColeccion("recep_fichajes", "momento", "desc");
+  const { datos: fichajes } = useColeccionPersona("recep_fichajes", "momento", "empleado", nombreOperario, !!gestor);
   const { cfg, guardar: guardarCfg } = useConfigAusencias();
   const anioHoy = new Date().getFullYear();
   const [anio, setAnio] = useState(anioHoy);
@@ -2729,7 +2748,7 @@ function Fichajes({ puedeInforme, puedeCorregir, nombreOperario }) {
   // Los fichajes son privados: cada empleado solo ve los suyos; el superadmin ve todos
   const verTodos = !!puedeCorregir;
   const equipo = equipoTodos.filter((m) => !m.baja && (verTodos || mismaPersona(m.nombre, nombreOperario)));
-  const { datos: fichajesTodos } = useColeccion("recep_fichajes", "momento", "desc");
+  const { datos: fichajesTodos } = useColeccionPersona("recep_fichajes", "momento", "empleado", nombreOperario, verTodos);
   const fichajes = verTodos ? fichajesTodos : fichajesTodos.filter((f) => mismaPersona(f.empleado, nombreOperario));
   const hoy = fechaISO(new Date());
   const fichajesHoy = fichajes.filter((f) => fechaISO(f.momento) === hoy && !f.anulado);
@@ -3083,7 +3102,7 @@ function PuntosQR() {
 
 function FicharQR({ usuario, nombreOperario, codigo }) {
   const { datos: puntos, cargando: cargandoPuntos } = useColeccion("recep_puntos_qr", "nombre", "asc");
-  const { datos: fichajes } = useColeccion("recep_fichajes", "momento", "desc");
+  const { datos: fichajes } = useColeccionPersona("recep_fichajes", "momento", "empleado", nombreOperario, false);
   const [ubicacion, setUbicacion] = useState(null);
   const [errorUbicacion, setErrorUbicacion] = useState("");
   const [guardando, setGuardando] = useState(false);

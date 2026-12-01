@@ -5,6 +5,7 @@ import {
   getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, deleteDoc, updateDoc,
   onSnapshot, serverTimestamp, query, orderBy, where, Timestamp,
 } from "firebase/firestore";
+import { getFunctions, httpsCallable } from "firebase/functions";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, updatePassword, reauthenticateWithCredential, EmailAuthProvider } from "firebase/auth";
 import { BookOpen,
   LayoutDashboard, Users, AlertTriangle, ClipboardCheck, Wallet,
@@ -313,6 +314,11 @@ function useAuthRecepcion() {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setCurrentUser(user);
       if (user) {
+        // Asegura que la cuenta lleva el permiso de su club (cuentas nuevas)
+        try {
+          const r = await httpsCallable(getFunctions(app), "asegurarClubClaim")();
+          if (r?.data?.cambiado) await user.getIdToken(true);
+        } catch (e) { console.warn("asegurarClubClaim:", e?.message || e); }
         try {
           const snap = await getDoc(docUsuario(user.uid));
           setUserRole(snap.exists() ? (snap.data().role || "pendiente") : "pendiente");

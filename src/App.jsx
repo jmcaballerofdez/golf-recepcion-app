@@ -1,16 +1,16 @@
 import { useState, useEffect } from "react";
-import { initializeApp } from "firebase/app";
+import { initializeApp, deleteApp } from "firebase/app";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
 import {
   getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, deleteDoc, updateDoc,
   onSnapshot, serverTimestamp, query, orderBy, where, Timestamp,
 } from "firebase/firestore";
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, updatePassword, reauthenticateWithCredential, EmailAuthProvider } from "firebase/auth";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, updatePassword, reauthenticateWithCredential, EmailAuthProvider } from "firebase/auth";
 import { BookOpen,
   LayoutDashboard, Users, AlertTriangle, ClipboardCheck, Wallet,
   Plus, Pencil, Trash2, X, Menu, LogOut, Check, Loader2, Shield, Lock,
   GraduationCap, ShoppingCart, Tractor, Home, Settings, MapPin, Clock,
-  Calendar, ChevronLeft, ChevronRight,
+  Calendar, ChevronLeft, ChevronRight, KeyRound, Mail, UserPlus,
 } from "lucide-react";
 
 // --- Firebase Config ---
@@ -290,6 +290,19 @@ async function actualizarDoc(coleccion, id, data) { return updateDoc(docClub(col
 async function borrarDoc(coleccion, id) { return deleteDoc(docClub(coleccion, id)); }
 
 function docUsuario(uid) { return doc(db, "Usuarios", uid); }
+// Crea la cuenta del empleado con una instancia SECUNDARIA de Firebase,
+// para que quien la crea no pierda su propia sesión.
+async function crearCuentaSinDesconectar(email, password) {
+  const secundaria = initializeApp(firebaseConfig, "alta-" + Date.now());
+  const authSecundaria = getAuth(secundaria);
+  try {
+    const cred = await createUserWithEmailAndPassword(authSecundaria, email, password);
+    return cred.user.uid;
+  } finally {
+    await signOut(authSecundaria).catch(() => {});
+    await deleteApp(secundaria).catch(() => {});
+  }
+}
 function useAuthRecepcion() {
   const [currentUser, setCurrentUser] = useState(null);
   const [userRole, setUserRole] = useState(null);
@@ -1402,7 +1415,7 @@ export default function App() {
           {vista === "turnos" && <Turnos nombreOperario={nombreOperario} puedeEditar={puedeGestionEquipo} />}
           {vista === "necesidades" && <Necesidades nombreOperario={nombreOperario} origen="Recepcion" puedeDestachar={esSuperadmin} />}
           {vista === "incidencias" && <Incidencias />}
-          {vista === "equipo" && puedeGestionEquipo && <Equipo />}
+          {vista === "equipo" && puedeGestionEquipo && <Equipo esSuper={esSuperadmin} />}
           {vista === "tipos_tarea" && esSuperadmin && <TiposTareaChecklist />}
           {vista === "ausencias" && <Ausencias nombreOperario={nombreOperario} gestor={puedeGestionEquipo} />}
           {vista === "fichajes" && <Fichajes puedeInforme={puedeGestionEquipo} puedeCorregir={esSuperadmin} nombreOperario={nombreOperario} />}
@@ -1507,13 +1520,80 @@ function Dashboard({ irA, verTotales }) {
   );
 }
 
-function Equipo() {
+function ModalAccesoRecep({ open, onClose, empleado }) {
+  const yaTieneAcceso = !!empleado?.email;
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [rolAcceso, setRolAcceso] = useState("recepcion");
+  const [error, setError] = useState("");
+  const [cargando, setCargando] = useState(false);
+  const [hecho, setHecho] = useState("");
+  useEffect(() => {
+    if (open) { setEmail(empleado?.email || ""); setPassword(""); setRolAcceso(empleado?.rolAcceso || "recepcion"); setError(""); setHecho(""); }
+  }, [open, empleado]);
+  if (!open) return null;
+  async function crear() {
+    setError("");
+    const em = email.trim().toLowerCase();
+    if (!/^\S+@\S+\.\S+$/.test(em)) { setError("Introduce un email valido."); return; }
+    if (password.length < 6) { setError("La contrasena debe tener al menos 6 caracteres."); return; }
+    setCargando(true);
+    try {
+      const uid = await crearCuentaSinDesconectar(em, password);
+      await setDoc(docUsuario(uid), { email: em, role: rolAcceso, empleadoId: empleado.id, nombre: empleado.nombre, tenantId: "ciudad-real", creadoEn: serverTimestamp() });
+      await actualizarDoc("recep_equipo", empleado.id, { email: em, authUid: uid, rolAcceso });
+      setHecho("Acceso creado. " + empleado.nombre + " ya puede entrar en Recepcion con " + em + " y la contrasena temporal.");
+    } catch (err) {
+      console.error(err);
+      if (err?.code === "auth/email-already-in-use") setError("Ya existe una cuenta con ese email (quiza en otra app de Golf B). Usa otro email o avisa a Claude para vincularla.");
+      else if (err?.code === "auth/invalid-email") setError("El email no es valido.");
+      else if (err?.code === "auth/weak-password") setError("La contrasena es demasiado debil.");
+      else if (err?.code === "permission-denied") setError("La cuenta se ha creado pero no se pudo guardar su rol (permisos). Avisa a Claude.");
+      else setError("No se pudo crear el acceso (" + (err?.code || "error") + ").");
+    }
+    setCargando(false);
+  }
+  async function enviarReset() {
+    setCargando(true); setError("");
+    try { await sendPasswordResetEmail(auth, empleado.email); setHecho("Le hemos enviado un email para poner una contrasena nueva."); }
+    catch { setError("No se pudo enviar el email."); }
+    setCargando(false);
+  }
+  return (
+    <Modal open={open} onClose={onClose} title={yaTieneAcceso ? "Acceso de " + empleado.nombre : "Crear acceso para " + empleado?.nombre}>
+      {hecho && <p className="text-sm rounded-lg px-3 py-2.5 mb-3" style={{ background: SALVIA_SUAVE, color: SALVIA }}>{hecho}</p>}
+      {yaTieneAcceso ? (
+        <div>
+          <p className="text-sm mb-1" style={{ color: TINTA_SUAVE }}>Ya puede entrar en Recepcion (fichar y ver su apartado privado) con:</p>
+          <p className="text-sm font-medium mb-4 flex items-center gap-1.5" style={{ color: TINTA }}><Mail size={14} /> {empleado.email}</p>
+          <BotonSecundario icon={Mail} onClick={enviarReset}>{cargando ? "Enviando..." : "Enviarle enlace para poner contrasena nueva"}</BotonSecundario>
+        </div>
+      ) : !hecho && (
+        <div>
+          <Field label="Email de acceso"><input type="email" className={inputCls} style={inputStyle} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="nombre@email.com" /></Field>
+          <Field label="Contrasena temporal (min. 6 caracteres)"><input type="text" className={inputCls} style={inputStyle} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Luego la puede cambiar ella" /></Field>
+          <Field label="Rol">
+            <select className={inputCls} style={inputStyle} value={rolAcceso} onChange={(e) => setRolAcceso(e.target.value)}>
+              <option value="recepcion">Recepcionista</option>
+              <option value="responsable_recepcion">Responsable de recepcion</option>
+            </select>
+          </Field>
+          <BotonPrimario icon={UserPlus} onClick={crear}>{cargando ? "Creando..." : "Crear acceso"}</BotonPrimario>
+        </div>
+      )}
+      {error && <p className="text-sm mt-3" style={{ color: LADRILLO }}>{error}</p>}
+    </Modal>
+  );
+}
+
+function Equipo({ esSuper }) {
   const { datos: equipoTodos } = useColeccion("recep_equipo", "nombre", "asc");
   const [verBajas, setVerBajas] = useState(false);
   const equipo = equipoTodos.filter((m) => verBajas ? !!m.baja : !m.baja);
   const hayBajas = equipoTodos.some((m) => m.baja);
   const [modal, setModal] = useState(false);
   const [editando, setEditando] = useState(null);
+  const [acceso, setAcceso] = useState(null);
   const vacio = { nombre: "", rol: "", telefono: "" };
   const [form, setForm] = useState(vacio);
 
@@ -1547,14 +1627,20 @@ function Equipo() {
                 <p className="text-sm" style={{ color: TINTA_SUAVE }}>{m.rol}</p>
                 {m.baja && <p className="text-xs mt-1" style={{ color: LADRILLO }}>Baja desde {fechaLegible(m.fechaBaja)}</p>}
                 {m.telefono && <p className="text-xs mt-1 num" style={{ color: TINTA_TENUE }}>{m.telefono}</p>}
+                {m.email ? <p className="text-xs mt-1 flex items-center gap-1" style={{ color: SALVIA }}><Check size={12} /> Acceso: {m.email}</p>
+                  : !m.baja && <p className="text-xs mt-1" style={{ color: LADRILLO }}>Sin acceso a la app</p>}
               </div>
+              <div className="flex items-center gap-1">
+              {esSuper && !m.baja && <button onClick={() => setAcceso(m)} title={m.email ? "Gestionar acceso" : "Crear acceso"} className="p-1 rounded transition" style={{ color: VINO }}><KeyRound size={15} /></button>}
               <button onClick={() => abrirEditar(m)} className="p-1 rounded transition" style={{ color: TINTA_TENUE }}>
                 <Pencil size={15} />
               </button>
+              </div>
             </div>
           </Tarjeta>
         ))}
       </div>
+      <ModalAccesoRecep open={!!acceso} onClose={() => setAcceso(null)} empleado={acceso} />
       <Modal open={modal} onClose={() => setModal(false)} title={editando ? "Editar miembro" : "Nuevo miembro"}>
         <Field label="Nombre"><input className={inputCls} style={inputStyle} value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} /></Field>
         <Field label="Rol / puesto"><input className={inputCls} style={inputStyle} value={form.rol} onChange={(e) => setForm({ ...form, rol: e.target.value })} /></Field>

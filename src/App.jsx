@@ -2787,7 +2787,15 @@ function Fichajes({ puedeInforme, puedeCorregir, nombreOperario }) {
           return (
             <Tarjeta key={m.id} className="p-4 flex items-center justify-between">
               <span className="font-medium" style={{ color: TINTA }}>{m.nombre}</span>
-              <Badge tone={estado === "dentro" ? "verde" : (enComida || enMedico) ? "ambar" : "neutral"}>{estado === "dentro" ? "Dentro" : enComida ? "En comida" : enMedico ? "En el médico" : "Fuera"}</Badge>
+              <div className="flex items-center gap-2">
+                {enMedico && mismaPersona(m.nombre, nombreOperario) && (
+                  <button onClick={async () => {
+                    if (!confirm("¿Fichar ahora tu vuelta del médico?")) return;
+                    await crearDoc("recep_fichajes", { empleado: nombreOperario, tipo: "entrada", motivo: "vuelta_medico", momento: serverTimestamp(), origen: "app", sinGeolocalizacion: true });
+                  }} className="text-xs font-medium rounded-lg px-3 py-1.5 text-white" style={{ background: VINO }}>Fichar vuelta del médico</button>
+                )}
+                <Badge tone={estado === "dentro" ? "verde" : (enComida || enMedico) ? "ambar" : "neutral"}>{estado === "dentro" ? "Dentro" : enComida ? "En comida" : enMedico ? "En el médico" : "Fuera"}</Badge>
+              </div>
             </Tarjeta>
           );
         })}
@@ -3191,7 +3199,7 @@ function FicharQR({ usuario, nombreOperario, codigo }) {
   const vuelveDeMedico = tipo === "entrada" && misFichajes[0]?.motivo === "medico";
   async function confirmar(salidaComida) {
     const salidaMedico = salidaComida === "medico";
-    if (!dentroDeRango) { alert("Debes estar mas cerca del punto de fichaje."); return; }
+    if (!dentroDeRango && !vuelveDeMedico) { alert("Debes estar mas cerca del punto de fichaje."); return; }
     setGuardando(true);
     try {
       await crearDoc("recep_fichajes", {
@@ -3202,10 +3210,11 @@ function FicharQR({ usuario, nombreOperario, codigo }) {
         origen: "qr",
         puntoId: punto.id,
         puntoNombre: punto.nombre,
-        lat: ubicacion.lat,
-        lng: ubicacion.lng,
-        precisionM: ubicacion.precision,
-        distanciaM: Math.round(distancia),
+        lat: ubicacion?.lat ?? null,
+        lng: ubicacion?.lng ?? null,
+        precisionM: ubicacion?.precision ?? null,
+        distanciaM: distancia != null ? Math.round(distancia) : null,
+        ...(vuelveDeMedico && !dentroDeRango ? { sinGeolocalizacion: true } : {}),
       });
       setHecho(salidaMedico ? "medico" : salidaComida === true ? "comida" : vuelveDeMedico ? "vuelta_medico" : tipo);
     } catch (err) {
@@ -3239,14 +3248,15 @@ function FicharQR({ usuario, nombreOperario, codigo }) {
           <>
             <p className="text-xs uppercase tracking-wide mb-1" style={{ color: VINO }}>{punto.nombre}</p>
             <p className="font-medium text-lg mb-4" style={{ color: TINTA, fontFamily: SERIF }}>Fichar {tipo}</p>
-            {!ubicacion && !errorUbicacion && <p className="text-sm mb-4" style={{ color: TINTA_SUAVE }}>Obteniendo tu ubicacion...</p>}
-            {errorUbicacion && (
+            {vuelveDeMedico && <p className="text-sm mb-4" style={{ color: SALVIA }}>Vuelta del médico: no hace falta la ubicación.</p>}
+            {!vuelveDeMedico && !ubicacion && !errorUbicacion && <p className="text-sm mb-4" style={{ color: TINTA_SUAVE }}>Obteniendo tu ubicacion...</p>}
+            {!vuelveDeMedico && errorUbicacion && (
               <>
                 <p className="text-sm mb-3" style={{ color: LADRILLO }}>{errorUbicacion}</p>
                 <button onClick={reintentarUbicacion} className="text-xs underline mb-4" style={{ color: VINO }}>Reintentar ubicacion</button>
               </>
             )}
-            {ubicacion && distancia != null && (
+            {!vuelveDeMedico && ubicacion && distancia != null && (
               <>
                 <p className="text-sm mb-2" style={{ color: dentroDeRango ? SALVIA : LADRILLO }}>
                   {dentroDeRango ? `Estas dentro del punto (${Math.round(distancia)} m).` : `Estas a ${Math.round(distancia)} m del punto. Debes estar a menos de ${punto.radioMetros} m para fichar.`}
@@ -3260,7 +3270,7 @@ function FicharQR({ usuario, nombreOperario, codigo }) {
                 )}
               </>
             )}
-            <BotonPrimario onClick={() => confirmar(false)} icon={null} disabled={!dentroDeRango || guardando}>
+            <BotonPrimario onClick={() => confirmar(false)} icon={null} disabled={(!dentroDeRango && !vuelveDeMedico) || guardando}>
               {guardando ? "Registrando..." : vuelveDeMedico ? "Confirmar vuelta del médico" : vuelveDeComer ? "Confirmar vuelta de comida" : tipo === "salida" ? "Confirmar salida (fin de jornada)" : "Confirmar entrada"}
             </BotonPrimario>
             {tipo === "salida" && (

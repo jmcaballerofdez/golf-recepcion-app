@@ -2153,13 +2153,33 @@ function useConfigAusencias() {
   }, []);
   return { cfg: { ...AUS_DEF, ...(cfg || {}) }, guardar: (obj) => setDoc(docClub("recep_config", "ausencias"), obj, { merge: true }) };
 }
-function horasDeAusencia(a, cfg) {
-  if (a.tipo === "medica") return Number(a.horas || 0);
+// Tiempo real en el medico, sacado de los fichajes de ese dia: desde
+// "Salgo al medico" hasta el fichaje de vuelta. Devuelve { ms, abierto, salida, vuelta }.
+function tiempoMedico(fichajes, empleado, fecha) {
+  const lista = (fichajes || []).filter((f) => !f.anulado && mismaPersona(f.empleado, empleado) && fechaISO(f.momento) === fecha)
+    .sort((a, b) => (a.momento?.toMillis?.() || 0) - (b.momento?.toMillis?.() || 0));
+  let ms = 0, abierto = false, salida = null, vuelta = null;
+  lista.forEach((f, i) => {
+    if (f.tipo === "salida" && f.motivo === "medico") {
+      salida = salida || f;
+      const sig = lista.slice(i + 1).find((x) => x.tipo === "entrada");
+      if (sig) { ms += sig.momento.toMillis() - f.momento.toMillis(); vuelta = sig; } else abierto = true;
+    }
+  });
+  return { ms, abierto, salida, vuelta };
+}
+function horasDeAusencia(a, cfg, fichajes) {
+  if (a.tipo === "medica") return a.horaSalida ? tiempoMedico(fichajes, a.empleado, a.desde).ms / 3600000 : Number(a.horas || 0);
   return Number(a.dias || 0) * Number(cfg.horasDia);
 }
 function toneAus(e) { return e === "aprobada" ? "verde" : e === "denegada" ? "rojo" : "ambar"; }
-function textoAus(a) {
+function textoAus(a, fichajes) {
   const rango = a.desde === a.hasta ? fechaLegible(a.desde) : fechaLegible(a.desde) + " → " + fechaLegible(a.hasta);
+  if (a.tipo === "medica" && a.horaSalida) {
+    const t = tiempoMedico(fichajes, a.empleado, a.desde);
+    const real = t.ms > 0 ? " · " + hhmm(t.ms) + " (fichado " + horaCorta(t.salida.momento) + "–" + horaCorta(t.vuelta.momento) + ")" : "";
+    return rango + " · salida prevista " + a.horaSalida + real + (t.abierto ? " · en el médico ahora" : (t.ms === 0 ? " · pendiente de fichar" : ""));
+  }
   return rango + (a.tipo === "medica" ? " · " + a.horas + " h" : " · " + a.dias + " día" + (Number(a.dias) === 1 ? "" : "s"));
 }
 
@@ -2175,7 +2195,7 @@ function Ausencias({ nombreOperario, gestor }) {
   const [respuesta, setRespuesta] = useState("");
   const [ajustes, setAjustes] = useState(false);
   const hoy = fechaISO(new Date());
-  const vacio = { tipo: "vacaciones", desde: hoy, hasta: hoy, dias: "1", horas: "2", motivo: "" };
+  const vacio = { tipo: "vacaciones", desde: hoy, hasta: hoy, dias: "1", horas: "0", horaSalida: "", motivo: "" };
   const [form, setForm] = useState(vacio);
 
   const delAnio = todas.filter((a) => String(a.desde || "").startsWith(String(anio)));
@@ -2190,10 +2210,10 @@ function Ausencias({ nombreOperario, gestor }) {
   }
   async function enviar() {
     if (!nombreOperario) { alert("No se reconoce tu nombre de operario. Avisa al responsable."); return; }
-    if (form.tipo === "medica" ? !(Number(form.horas) > 0) : !(Number(form.dias) > 0)) { alert("Indica los dias u horas de la ausencia."); return; }
+    if (form.tipo === "medica" ? !form.horaSalida : !(Number(form.dias) > 0)) { alert(form.tipo === "medica" ? "Indica la hora a la que sales al medico." : "Indica los dias de la ausencia."); return; }
     await crearDoc("recep_ausencias", {
       empleado: nombreOperario, tipo: form.tipo, desde: form.desde, hasta: form.tipo === "medica" ? form.desde : form.hasta,
-      dias: form.tipo === "medica" ? 0 : Number(form.dias), horas: form.tipo === "medica" ? Number(form.horas) : 0,
+      dias: form.tipo === "medica" ? 0 : Number(form.dias), horas: 0, ...(form.tipo === "medica" ? { horaSalida: form.horaSalida } : {}),
       motivo: form.motivo.trim(), estado: "pendiente",
     });
     setModal(false); setForm(vacio);
@@ -2206,10 +2226,11 @@ function Ausencias({ nombreOperario, gestor }) {
   function saldo(persona) {
     const ap = delAnio.filter((a) => a.estado === "aprobada" && mismaPersona(a.empleado, persona));
     const suma = (t, campo) => ap.filter((a) => a.tipo === t).reduce((s, a) => s + Number(a[campo] || 0), 0);
-    const horasAus = ap.reduce((s, a) => s + horasDeAusencia(a, cfg), 0);
+    const horasAus = ap.reduce((s, a) => s + horasDeAusencia(a, cfg, fichajes), 0);
+    const medH = Math.round(ap.filter((a) => a.tipo === "medica").reduce((s, a) => s + horasDeAusencia(a, cfg, fichajes), 0) * 10) / 10;
     const horasFich = tramosDeFichajes(fichajes.filter((f) => mismaPersona(persona, f.empleado) && fechaISO(f.momento).startsWith(String(anio)))).reduce((s, d) => s + d.ms, 0) / 3600000;
     return {
-      vac: suma("vacaciones", "dias"), asu: suma("asuntos", "dias"), med: suma("medica", "horas"), horasAus, horasFich,
+      vac: suma("vacaciones", "dias"), asu: suma("asuntos", "dias"), med: medH, horasAus, horasFich,
       total: horasFich + horasAus,
     };
   }
@@ -2241,7 +2262,7 @@ function Ausencias({ nombreOperario, gestor }) {
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="font-medium text-sm" style={{ color: TINTA }}>{conAcciones ? a.empleado + " · " : ""}{TIPOS_AUS[a.tipo] || a.tipo}</p>
-            <p className="text-xs mt-0.5" style={{ color: TINTA_SUAVE }}>{textoAus(a)}</p>
+            <p className="text-xs mt-0.5" style={{ color: TINTA_SUAVE }}>{textoAus(a, fichajes)}</p>
             {a.motivo && <p className="text-xs mt-1" style={{ color: TINTA_SUAVE }}>“{a.motivo}”</p>}
             {a.respuesta && <p className="text-xs mt-1" style={{ color: TINTA_TENUE }}>Respuesta: {a.respuesta}</p>}
           </div>
@@ -2327,7 +2348,8 @@ function Ausencias({ nombreOperario, gestor }) {
         {form.tipo === "medica" ? (
           <>
             <Field label="Día"><input type="date" className={inputCls} style={inputStyle} value={form.desde} onChange={(e) => setForm({ ...form, desde: e.target.value, hasta: e.target.value })} /></Field>
-            <Field label="Horas que te ausentas"><input type="number" step="0.5" min="0" className={inputCls} style={inputStyle} value={form.horas} onChange={(e) => setForm({ ...form, horas: e.target.value })} /></Field>
+            <Field label="Hora de salida al médico"><input type="time" className={inputCls} style={inputStyle} value={form.horaSalida} onChange={(e) => setForm({ ...form, horaSalida: e.target.value })} /></Field>
+            <p className="text-xs mb-3" style={{ color: TINTA_SUAVE }}>Al salir, ficha con el QR y pulsa <b>«Salgo al médico»</b>. Al volver, ficha la entrada. El tiempo real se cuenta solo y se suma a tus horas de asistencia médica.</p>
           </>
         ) : (
           <>
@@ -2622,7 +2644,7 @@ function CorreccionFichajes({ equipo, fichajes, nombreOperario }) {
     .filter((f) => mismaPersona(persona, f.empleado) && fechaISO(f.momento) === fecha)
     .sort((a, b) => (a.momento?.toMillis?.() || 0) - (b.momento?.toMillis?.() || 0)) : [];
   const horaDe = (f) => horaCorta(f.momento);
-  const etiqueta = (f) => (f.motivo === "comida" ? "salida a comer" : f.motivo === "vuelta_comida" ? "vuelta de comida" : f.tipo);
+  const etiqueta = (f) => (f.motivo === "comida" ? "salida a comer" : f.motivo === "vuelta_comida" ? "vuelta de comida" : f.motivo === "medico" ? "salida al médico" : f.motivo === "vuelta_medico" ? "vuelta del médico" : f.tipo);
 
   function abrirAccion(tipo, f) {
     setAccion({ tipo, f });
@@ -2760,11 +2782,12 @@ function Fichajes({ puedeInforme, puedeCorregir, nombreOperario }) {
         {equipo.length === 0 && <p className="text-sm" style={{ color: TINTA_TENUE }}>Anade primero miembros del equipo.</p>}
         {equipo.map((m) => {
           const estado = ultimoEstadoFichaje(fichajes, m.nombre);
-          const enComida = estado === "fuera" && fichajes.find((f) => f.empleado === m.nombre && !f.anulado)?.motivo === "comida";
+          const ultMot = estado === "fuera" ? fichajes.find((f) => f.empleado === m.nombre && !f.anulado)?.motivo : null;
+          const enComida = ultMot === "comida", enMedico = ultMot === "medico";
           return (
             <Tarjeta key={m.id} className="p-4 flex items-center justify-between">
               <span className="font-medium" style={{ color: TINTA }}>{m.nombre}</span>
-              <Badge tone={estado === "dentro" ? "verde" : enComida ? "ambar" : "neutral"}>{estado === "dentro" ? "Dentro" : enComida ? "En comida" : "Fuera"}</Badge>
+              <Badge tone={estado === "dentro" ? "verde" : (enComida || enMedico) ? "ambar" : "neutral"}>{estado === "dentro" ? "Dentro" : enComida ? "En comida" : enMedico ? "En el médico" : "Fuera"}</Badge>
             </Tarjeta>
           );
         })}
@@ -2778,7 +2801,7 @@ function Fichajes({ puedeInforme, puedeCorregir, nombreOperario }) {
               <p className="font-medium" style={{ color: TINTA }}>{f.empleado}</p>
               <p className="text-xs" style={{ color: TINTA_SUAVE }}>{f.puntoNombre ? `${f.puntoNombre} - ` : ""}{horaCorta(f.momento)}</p>
             </div>
-            <Badge tone={f.tipo === "entrada" ? "verde" : f.motivo === "comida" ? "ambar" : "neutral"}>{f.motivo === "comida" ? "salida a comer" : f.motivo === "vuelta_comida" ? "vuelta de comida" : f.tipo}</Badge>
+            <Badge tone={f.tipo === "entrada" ? "verde" : f.motivo === "comida" ? "ambar" : "neutral"}>{f.motivo === "comida" ? "salida a comer" : f.motivo === "vuelta_comida" ? "vuelta de comida" : f.motivo === "medico" ? "salida al médico" : f.motivo === "vuelta_medico" ? "vuelta del médico" : f.tipo}</Badge>
           </Tarjeta>
         ))}
       </div>
@@ -3165,14 +3188,16 @@ function FicharQR({ usuario, nombreOperario, codigo }) {
   function reintentarUbicacion() { pedirUbicacion(); }
 
   const vuelveDeComer = tipo === "entrada" && misFichajes[0]?.motivo === "comida";
+  const vuelveDeMedico = tipo === "entrada" && misFichajes[0]?.motivo === "medico";
   async function confirmar(salidaComida) {
+    const salidaMedico = salidaComida === "medico";
     if (!dentroDeRango) { alert("Debes estar mas cerca del punto de fichaje."); return; }
     setGuardando(true);
     try {
       await crearDoc("recep_fichajes", {
         empleado: nombreOperario,
         tipo,
-        ...(salidaComida === true ? { motivo: "comida" } : vuelveDeComer ? { motivo: "vuelta_comida" } : {}),
+        ...(salidaMedico ? { motivo: "medico" } : salidaComida === true ? { motivo: "comida" } : vuelveDeComer ? { motivo: "vuelta_comida" } : vuelveDeMedico ? { motivo: "vuelta_medico" } : {}),
         momento: serverTimestamp(),
         origen: "qr",
         puntoId: punto.id,
@@ -3182,7 +3207,7 @@ function FicharQR({ usuario, nombreOperario, codigo }) {
         precisionM: ubicacion.precision,
         distanciaM: Math.round(distancia),
       });
-      setHecho(salidaComida === true ? "comida" : tipo);
+      setHecho(salidaMedico ? "medico" : salidaComida === true ? "comida" : vuelveDeMedico ? "vuelta_medico" : tipo);
     } catch (err) {
       alert("No se pudo registrar el fichaje. Intentalo de nuevo.");
     } finally {
@@ -3205,7 +3230,7 @@ function FicharQR({ usuario, nombreOperario, codigo }) {
         )}
         {punto && hecho && (
           <>
-            <p className="font-medium text-lg mb-2" style={{ color: TINTA, fontFamily: SERIF }}>{hecho === "entrada" ? (vuelveDeComer ? "Vuelta de comida registrada" : "Entrada registrada") : hecho === "comida" ? "Salida a comer registrada" : "Salida registrada"}</p>
+            <p className="font-medium text-lg mb-2" style={{ color: TINTA, fontFamily: SERIF }}>{hecho === "vuelta_medico" ? "Vuelta del médico registrada" : hecho === "medico" ? "Salida al médico registrada" : hecho === "entrada" ? (vuelveDeComer ? "Vuelta de comida registrada" : "Entrada registrada") : hecho === "comida" ? "Salida a comer registrada" : "Salida registrada"}</p>
             <p className="text-sm mb-4" style={{ color: TINTA_SUAVE }}>{punto.nombre} - {nombreOperario}</p>
             <BotonPrimario onClick={volver} icon={null}>Ir al menu de la app</BotonPrimario>
           </>
@@ -3236,11 +3261,16 @@ function FicharQR({ usuario, nombreOperario, codigo }) {
               </>
             )}
             <BotonPrimario onClick={() => confirmar(false)} icon={null} disabled={!dentroDeRango || guardando}>
-              {guardando ? "Registrando..." : vuelveDeComer ? "Confirmar vuelta de comida" : tipo === "salida" ? "Confirmar salida (fin de jornada)" : "Confirmar entrada"}
+              {guardando ? "Registrando..." : vuelveDeMedico ? "Confirmar vuelta del médico" : vuelveDeComer ? "Confirmar vuelta de comida" : tipo === "salida" ? "Confirmar salida (fin de jornada)" : "Confirmar entrada"}
             </BotonPrimario>
             {tipo === "salida" && (
               <button onClick={() => confirmar(true)} disabled={!dentroDeRango || guardando} className="block w-full mt-3 rounded-lg px-4 py-2.5 text-sm font-medium border" style={{ borderColor: VINO, color: VINO, opacity: (!dentroDeRango || guardando) ? 0.5 : 1 }}>
                 Salgo a comer (pausa comida)
+              </button>
+            )}
+            {tipo === "salida" && (
+              <button onClick={() => confirmar("medico")} disabled={!dentroDeRango || guardando} className="block w-full mt-3 rounded-lg px-4 py-2.5 text-sm font-medium border" style={{ borderColor: VINO, color: VINO, opacity: (!dentroDeRango || guardando) ? 0.5 : 1 }}>
+                Salgo al médico (asistencia médica)
               </button>
             )}
             <button onClick={volver} className="block mx-auto mt-4 text-sm underline" style={{ color: VINO }}>Ir al menu de la app</button>

@@ -1425,7 +1425,7 @@ export default function App() {
           {vista === "equipo" && puedeGestionEquipo && <Equipo esSuper={esSuperadmin} />}
           {vista === "tipos_tarea" && esSuperadmin && <TiposTareaChecklist />}
           {vista === "ausencias" && <Ausencias nombreOperario={nombreOperario} gestor={puedeGestionEquipo} />}
-          {vista === "fichajes" && <Fichajes puedeInforme={puedeGestionEquipo} puedeCorregir={esSuperadmin} nombreOperario={nombreOperario} />}
+          {vista === "fichajes" && <Fichajes puedeInforme={esSuperadmin} puedeCorregir={esSuperadmin} nombreOperario={nombreOperario} />}
           {vista === "puntos_qr" && esSuperadmin && <PuntosQR />}
           {vista === "mis_documentos" && <MisDocumentos usuario={usuario} />}
           {vista === "documentos_admin" && userRole === "superadmin" && <DocumentosAdmin nombreOperario={nombreOperario} />}
@@ -2726,14 +2726,17 @@ function CorreccionFichajes({ equipo, fichajes, nombreOperario }) {
 
 function Fichajes({ puedeInforme, puedeCorregir, nombreOperario }) {
   const { datos: equipoTodos } = useColeccion("recep_equipo", "nombre", "asc");
-  const equipo = equipoTodos.filter((m) => !m.baja);
-  const { datos: fichajes } = useColeccion("recep_fichajes", "momento", "desc");
+  // Los fichajes son privados: cada empleado solo ve los suyos; el superadmin ve todos
+  const verTodos = !!puedeCorregir;
+  const equipo = equipoTodos.filter((m) => !m.baja && (verTodos || mismaPersona(m.nombre, nombreOperario)));
+  const { datos: fichajesTodos } = useColeccion("recep_fichajes", "momento", "desc");
+  const fichajes = verTodos ? fichajesTodos : fichajesTodos.filter((f) => mismaPersona(f.empleado, nombreOperario));
   const hoy = fechaISO(new Date());
   const fichajesHoy = fichajes.filter((f) => fechaISO(f.momento) === hoy && !f.anulado);
 
   return (
     <div>
-      <Cabecera titulo="Fichajes" subtitulo="Entradas y salidas del personal de recepcion, registradas por codigo QR." />
+      <Cabecera titulo={verTodos ? "Fichajes" : "Mis fichajes"} subtitulo={verTodos ? "Entradas y salidas del personal de recepcion, registradas por codigo QR." : "Tus entradas y salidas registradas por codigo QR."} />
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
         {equipo.length === 0 && <p className="text-sm" style={{ color: TINTA_TENUE }}>Anade primero miembros del equipo.</p>}
         {equipo.map((m) => {

@@ -97,7 +97,7 @@ const GOLFB_APPS = [
   { id: "recepcion", nombre: "Recepcion", color: "#7C2A35", url: "https://recepciongcr.golfb.es/", Icon: ClipboardCheck },
   { id: "proshop", nombre: "Proshop", color: "#2E6DA4", url: "https://proshop.golfb.es/", Icon: ShoppingCart },
   { id: "finanzas", nombre: "Finanzas", color: "#8E969E", url: "https://finanzas.golfb.es/", Icon: Wallet },
-  { id: "master", nombre: "Golf B Master", color: "#C9A227", url: "https://golfb.es/", Icon: Home },
+  { id: "master", nombre: "Golf B Master", color: "#C9A227", url: "https://master.golfb.es/", Icon: Home },
 ];
 function AppSwitcher({ actual }) {
   return (

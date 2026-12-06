@@ -1395,7 +1395,11 @@ export default function App() {
           ))}
         </nav>
         <div className="px-4 pb-4">
-          {userRole === "superadmin" && <AppSwitcher actual="recepcion" />}
+          {userRole === "superadmin" ? <AppSwitcher actual="recepcion" /> : (
+            <a href="https://proshop.golfb.es/" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium" style={{ background: "#2E6DA4", color: "#fff" }}>
+              <ShoppingCart size={16} /> Ir al Proshop (ventas)
+            </a>
+          )}
         </div>
         <div className="px-4 pb-2 flex items-center justify-between">
           <span className="text-[11px] truncate" style={{ color: TINTA_TENUE }}>{usuario.email}</span>

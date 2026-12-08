@@ -1496,7 +1496,7 @@ function Dashboard({ irA, verTotales }) {
 
   return (
     <div>
-      <Cabecera titulo="Panel de recepcion" subtitulo={`Registro del ${fechaLegible(hoy)}`} />
+      <Cabecera titulo="Panel de Recepción" subtitulo={`Registro del ${fechaLegible(hoy)}`} />
 
       <div className={"grid gap-6 mb-8 " + (verTotales ? "lg:grid-cols-[1.3fr_1fr]" : "lg:grid-cols-1")}>
         {verTotales && <Tarjeta className="p-6" onClick={() => irA("ventas")}>
